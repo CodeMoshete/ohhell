@@ -1,0 +1,100 @@
+{
+  // Oh Hell! Realtime Database rules.
+  //
+  // Layout:
+  //   /lobby/{gameId}                      Lobby summary, read by the main menu and the pre-game lobby.
+  //     gameName, createdAt, isLaunched, isFinished
+  //     players/{playerKey}                One entry per joined player name (name, isHost, joinedAt).
+  //   /games/{gameId}/state                Host-written checkpoint of GameData (JSON string).
+  //   /games/{gameId}/actions/{n}          Append-only action log. Each index can be written exactly once,
+  //                                        which is what stops duplicate turns when several browsers share
+  //                                        one player seat.
+  //
+  // Every client signs in anonymously; any signed-in client may act as any player (shared seats are a
+  // feature). Deleting games is admin-only: admins are email/password accounts listed under
+  // /admins/{uid} = true (added by hand in the Firebase console), used by the admin page (admin/).
+  "rules": {
+    "admins": {
+      // Nobody can write this from a client; each account may only check its own entry.
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid"
+      }
+    },
+    "lobby": {
+      ".read": "auth != null",
+      "$gameId": {
+        // Anyone signed in may create a game; only admins may delete one. Other changes go through
+        // the child rules below.
+        ".write": "auth != null && (!data.exists() || (!newData.exists() && root.child('admins/' + auth.uid).val() === true))",
+        ".validate": "$gameId.matches(/^[A-Za-z0-9_-]{1,48}$/) && newData.hasChildren(['gameName', 'createdAt'])",
+        "gameName": {
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 48"
+        },
+        "createdAt": {
+          ".validate": "newData.isNumber()"
+        },
+        "isLaunched": {
+          ".write": "auth != null",
+          ".validate": "newData.isBoolean() && (data.val() !== true || newData.val() === true)"
+        },
+        "isFinished": {
+          ".write": "auth != null",
+          ".validate": "newData.isBoolean() && (data.val() !== true || newData.val() === true)"
+        },
+        "players": {
+          "$playerKey": {
+            // Join: only before launch, and never overwrite an existing player.
+            ".write": "auth != null && !data.exists() && root.child('lobby/' + $gameId + '/isLaunched').val() !== true",
+            ".validate": "$playerKey.matches(/^[A-Za-z0-9_-]{1,48}$/) && newData.hasChildren(['name', 'joinedAt'])",
+            "name": {
+              ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 32"
+            },
+            "isHost": {
+              // Only the player written together with the game itself can be the host.
+              ".validate": "newData.isBoolean() && (newData.val() === false || !root.child('lobby/' + $gameId).exists())"
+            },
+            "joinedAt": {
+              ".validate": "newData.isNumber()"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "games": {
+      "$gameId": {
+        ".read": "auth != null",
+        // Admins may delete a whole game.
+        ".write": "auth != null && !newData.exists() && root.child('admins/' + auth.uid).val() === true",
+        ".validate": "root.child('lobby/' + $gameId).exists()",
+        "state": {
+          ".write": "auth != null",
+          ".validate": "newData.isString() && newData.val().length < 200000"
+        },
+        "actions": {
+          "$index": {
+            ".write": "auth != null && !data.exists()",
+            ".validate": "$index.matches(/^[0-9]{1,5}$/) && newData.hasChildren(['ActionType', 'ActionData'])",
+            "ActionType": {
+              ".validate": "newData.isString() && newData.val().length <= 64"
+            },
+            "ActionData": {
+              ".validate": "newData.isString() && newData.val().length < 200000"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    }
+  }
+}

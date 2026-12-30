@@ -20,16 +20,21 @@ public struct OhHellGameLoadParams
 
 public class OhHellGameState : IStateController
 {
-    private const float GAME_UPDATE_TIME = 3f;
-    private const float HOST_GAME_STATE_SYNC_TIME = 30f;
+    private const float HOST_ACTION_RETRY_DELAY = 2f;
+    private const int HOST_ACTION_MAX_ATTEMPTS = 4;
+    private const float REJECTED_PLAY_RECHECK_DELAY = 1.5f;
     private Action onLoaded;
     private GameObject gameUi;
     private GameScreen gameScreen;
     private GameData gameData;
     private PlayerData localPlayer;
 
+    // Number of actions received from the action log so far.
     private int seenActionIndex;
+    // Log index of the action currently being applied.
+    private int processingIndex;
     private Queue<IGameAction> currentPendingActions;
+    private DatabaseStream actionStream;
 
     private Card currentSelectedCard;
     private Card autoPlayCard;
@@ -59,53 +64,56 @@ public class OhHellGameState : IStateController
         gameUi.SetActive(false);
         gameScreen = gameUi.GetComponent<GameScreen>();
 
-        if (gameData.IsLaunched)
+        if (!gameData.IsLaunched && localPlayer.IsHost)
         {
-            // Joined a game in progress.
+            // The host is launching the game: deal the first round and claim the first action.
+            gameData.CurrentDealerIndex = gameData.Players.IndexOf(localPlayer);
+            gameData.IsLaunched = true;
+            DealCards();
+            TableRoundBeginAction beginRoundAction = CreateRoundBeginAction(0);
+            LaunchGame(beginRoundAction, 1);
+        }
+        else
+        {
+            // Joining a launched game, either from the lobby or in progress: load the latest checkpoint
+            // and replay the actions written since.
             SyncGameState(() =>
             {
                 seenActionIndex = gameData.CurrentActionIndex;
                 onLoaded();
             });
         }
-        else
+    }
+
+    private void LaunchGame(TableRoundBeginAction beginRoundAction, int attempt)
+    {
+        Service.Backend.LaunchGame(gameData, beginRoundAction, (result) =>
         {
-            // Joined a newly launched game.
-            if (localPlayer.IsHost)
+            if (result == ClaimResult.Failed && attempt < HOST_ACTION_MAX_ATTEMPTS)
             {
-                gameData.CurrentDealerIndex = gameData.Players.IndexOf(localPlayer);
-                gameData.IsLaunched = true;
-                DealCards();
-                Service.WebRequests.SetGameState(gameData, (response) =>
-                {
-                    TableRoundBeginAction beginRoundAction = new TableRoundBeginAction();
-                    beginRoundAction.IsRoundBegun = true;
-                    Service.WebRequests.SendGameAction(gameData, beginRoundAction,
-                        (beginResponse) =>
-                        {
-                            onLoaded();
-                        });
-                });
+                Service.TimerManager.CreateTimer(HOST_ACTION_RETRY_DELAY,
+                    (cookie) => LaunchGame(beginRoundAction, attempt + 1), null);
+                return;
             }
-            else
+
+            if (result == ClaimResult.Failed)
             {
-                SyncGameState(() =>
-                {
-                    onLoaded();
-                });
+                Debug.LogError("Could not launch the game.");
             }
-        }
+
+            // Won or Lost, the first action in the log is the deal everyone plays; it is applied when
+            // the action log delivers it.
+            seenActionIndex = 0;
+            onLoaded();
+        });
     }
 
     public void Start()
     {
         currentPendingActions = new Queue<IGameAction>();
         gameUi.SetActive(true);
-        Service.TimerManager.CreateTimer(GAME_UPDATE_TIME, GetGameUpdates, null);
-        if (localPlayer.IsHost)
-        {
-            Service.TimerManager.CreateTimer(HOST_GAME_STATE_SYNC_TIME, UpdateServerGameData, null);
-        }
+        processingIndex = seenActionIndex - 1;
+        actionStream = Service.Backend.WatchActions(gameData.GameName, seenActionIndex, ApplyNewGameActions);
 
         bool isFirstCard = gameData.CurrentLeaderIndex == gameData.CurrentPlayerTurnIndex;
         gameScreen.SyncGameState(gameData, localPlayer, isFirstCard);
@@ -167,9 +175,15 @@ public class OhHellGameState : IStateController
 
     private void SyncGameState(Action onSynced)
     {
-        Service.WebRequests.GetGameState(gameData, (response) =>
+        Service.Backend.GetGameState(gameData.GameName, (latestGame) =>
         {
-            gameData = JsonUtility.FromJson<GameData>(response);
+            if (latestGame == null)
+            {
+                Debug.LogError("Could not load game " + gameData.GameName);
+                return;
+            }
+
+            gameData = latestGame;
             localPlayer = gameData.GetPlayerByName(localPlayer.PlayerName);
             bool isFirstCard = gameData.CurrentLeaderIndex == gameData.CurrentPlayerTurnIndex;
             gameScreen.SyncGameState(gameData, localPlayer, isFirstCard);
@@ -181,40 +195,23 @@ public class OhHellGameState : IStateController
         });
     }
 
-    private void GetGameUpdates(object cookie)
+    private void ApplyNewGameActions(List<IGameAction> newActions, int nextIndex)
     {
-        Service.WebRequests.GetGameActions(gameData, 
-            seenActionIndex, ApplyNewGameActions);
-    }
-
-    private void ApplyNewGameActions(string actionsResponse)
-    {
-        GetActionsResponse actions = 
-            JsonUtility.FromJson<GetActionsResponse>(actionsResponse);
-        List<IGameAction> newActions = actions.GetGameActionsFromRecord();
-        int numNewActions = newActions.Count;
-
-        bool keepListening = true;
-        if (numNewActions > 0)
+        seenActionIndex = nextIndex;
+        bool areActionsRunning = currentPendingActions.Count > 0;
+        for (int i = 0, count = newActions.Count; i < count; ++i)
         {
-            seenActionIndex = actions.ActionIndex;
-            bool areActionsRunning = currentPendingActions.Count > 0;
-            for (int i = 0; i < numNewActions; ++i)
+            Debug.Log("ENQUEUE ACTION: " + newActions[i].ActionType);
+            currentPendingActions.Enqueue(newActions[i]);
+            if (newActions[i].ActionType == "TableGameEndAction")
             {
-                Debug.Log("ENQUEUE ACTION: " + newActions[i].ActionType);
-                currentPendingActions.Enqueue(newActions[i]);
-                keepListening = newActions[i].ActionType != "TableGameEndAction";
-            }
-
-            if (!areActionsRunning && numNewActions > 0)
-            {
-                InvokeNextAction();
+                StopWatchingActions();
             }
         }
 
-        if (keepListening)
+        if (!areActionsRunning)
         {
-            Service.TimerManager.CreateTimer(GAME_UPDATE_TIME, GetGameUpdates, null);
+            InvokeNextAction();
         }
     }
 
@@ -223,23 +220,61 @@ public class OhHellGameState : IStateController
         if (currentPendingActions.Count > 0)
         {
             IGameAction nextAction = currentPendingActions.Dequeue();
-            Debug.Log("EXECUTE ACTION: " + nextAction.ActionType);
+            processingIndex = seenActionIndex - currentPendingActions.Count - 1;
+            Debug.Log("EXECUTE ACTION #" + processingIndex + ": " + nextAction.ActionType);
             nextAction.ExecuteAction(InvokeNextAction);
-            gameData.CurrentActionIndex = seenActionIndex - currentPendingActions.Count;
         }
+    }
+
+    private void StopWatchingActions()
+    {
+        if (actionStream != null)
+        {
+            actionStream.Dispose();
+            actionStream = null;
+        }
+    }
+
+    private TableRoundBeginAction CreateRoundBeginAction(int index)
+    {
+        gameData.CurrentActionIndex = index;
+        TableRoundBeginAction roundBeginAction = new TableRoundBeginAction();
+        roundBeginAction.IsRoundBegun = true;
+        roundBeginAction.GameState = JsonUtility.ToJson(gameData);
+        return roundBeginAction;
+    }
+
+    /// <summary>
+    /// Writes a table action (round begin, trick end, round end) at exactly this index, together with a
+    /// checkpoint of the game. If several browsers share the host seat they all compute the same index,
+    /// and only the first write lands; the others get Lost and simply carry on.
+    /// </summary>
+    private void ClaimHostAction(IGameAction action, int index, int attempt = 1)
+    {
+        Service.Backend.ClaimAction(gameData, action, index, true, (result) =>
+        {
+            if (result == ClaimResult.Failed && attempt < HOST_ACTION_MAX_ATTEMPTS)
+            {
+                Service.TimerManager.CreateTimer(HOST_ACTION_RETRY_DELAY,
+                    (cookie) => ClaimHostAction(action, index, attempt + 1), null);
+            }
+            else if (result == ClaimResult.Failed)
+            {
+                Debug.LogError("Could not send " + action.ActionType + " #" + index);
+            }
+        });
     }
 
     private bool OnRoundBegun(object cookie)
     {
-        Service.WebRequests.GetGameState(gameData, (response) =>
+        TableRoundBeginAction roundBeginAction = (TableRoundBeginAction)cookie;
+        if (!string.IsNullOrEmpty(roundBeginAction.GameState))
         {
-            gameData = JsonUtility.FromJson<GameData>(response);
+            gameData = JsonUtility.FromJson<GameData>(roundBeginAction.GameState);
             localPlayer = gameData.GetPlayerByName(localPlayer.PlayerName);
-            gameScreen.SyncGameState(gameData, localPlayer, true);
-            gameScreen.BeginBidding(gameData, localPlayer);
-            Action OnDone = (Action)cookie;
-            OnDone();
-        });
+        }
+        gameScreen.SyncGameState(gameData, localPlayer, true);
+        gameScreen.BeginBidding(gameData, localPlayer);
         return false;
     }
 
@@ -248,7 +283,17 @@ public class OhHellGameState : IStateController
         PlayerBidAction bidAction = new PlayerBidAction();
         bidAction.PlayerBid = (int)cookie;
         bidAction.PlayerIndex = gameData.Players.IndexOf(localPlayer);
-        Service.WebRequests.SendGameAction(gameData, bidAction, (response) => { });
+        // Bids can land at the same time as other players' bids, so append wherever the log ends.
+        // If a teammate sharing this seat already bid, the client ignores the second bid.
+        Service.Backend.AppendAction(gameData, bidAction, seenActionIndex, (result) =>
+        {
+            if (result == ClaimResult.Failed)
+            {
+                string msg = "Your bid didn't reach the server. Please place it again.";
+                Service.EventManager.SendEvent(EventId.ShowCardNotification, msg);
+                gameScreen.BeginBidding(gameData, localPlayer);
+            }
+        });
         return true;
     }
 
@@ -300,8 +345,25 @@ public class OhHellGameState : IStateController
             turnAction.CardPlayed = currentSelectedCard;
             turnAction.PlayerIndex = gameData.Players.IndexOf(localPlayer);
             gameScreen.CardPlayed();
-            Service.WebRequests.SendGameAction(
-                gameData, turnAction, (response) => {}, seenActionIndex);
+            // The card goes right after the last action applied here (autoplay can fire while later
+            // actions are still queued). Only one write can take that slot, so a teammate sharing this
+            // seat can't play a second card for the same turn.
+            Service.Backend.ClaimAction(gameData, turnAction, processingIndex + 1, false, (result) =>
+            {
+                if (result == ClaimResult.Won)
+                {
+                    return;
+                }
+
+                if (result == ClaimResult.Failed)
+                {
+                    string msg = "Your card didn't reach the server. Please play it again.";
+                    Service.EventManager.SendEvent(EventId.ShowCardNotification, msg);
+                }
+
+                // If nobody else's play arrives, it is still this player's turn: give the hand back.
+                Service.TimerManager.CreateTimer(REJECTED_PLAY_RECHECK_DELAY, (c) => RestoreHandIfStillOurTurn(), null);
+            });
             currentSelectedCard = null;
             autoPlayCard = null;
             gameScreen.DisableHand();
@@ -312,6 +374,17 @@ public class OhHellGameState : IStateController
             Service.EventManager.SendEvent(EventId.ShowCardNotification, msg);
         }
         return false;
+    }
+
+    private void RestoreHandIfStillOurTurn()
+    {
+        bool isOurTurn = currentPendingActions.Count == 0 &&
+            gameData.Players[gameData.CurrentPlayerTurnIndex].PlayerName == localPlayer.PlayerName;
+        if (isOurTurn)
+        {
+            bool isFirstCard = gameData.CurrentLeaderIndex == gameData.CurrentPlayerTurnIndex;
+            gameScreen.SyncGameState(gameData, localPlayer, isFirstCard);
+        }
     }
 
     private bool OnRemoteCardPlayed(object cookie)
@@ -348,8 +421,7 @@ public class OhHellGameState : IStateController
                 // Start next table turn.
                 TableTurnEndAction turnEndAction = new TableTurnEndAction();
                 turnEndAction.IsEndOfTurn = true;
-                Service.WebRequests.SendGameAction(gameData, turnEndAction, 
-                    (response) => { });
+                ClaimHostAction(turnEndAction, processingIndex + 1);
             }
             return false;
         }
@@ -373,16 +445,19 @@ public class OhHellGameState : IStateController
         gameData.CurrentPlayerTurnIndex = gameData.CurrentLeaderIndex;
         gameData.ClearTable();
 
+        // The round end, if any, belongs right after this action. Fixing the index now means a host
+        // replaying old actions (e.g. after rejoining) can't add a second round end later.
+        int roundEndIndex = processingIndex + 1;
+        bool isCaughtUp = currentPendingActions.Count == 0;
         Service.TimerManager.CreateTimer(5f, (timerCookie) =>
         {
             if (gameData.RoundOver)
             {
-                if (localPlayer.IsHost)
+                if (localPlayer.IsHost && isCaughtUp)
                 {
                     TableRoundEndAction roundEndAction = new TableRoundEndAction();
                     roundEndAction.IsRoundEnded = true;
-                    Service.WebRequests.SendGameAction(gameData, roundEndAction, 
-                        (response) => { });
+                    ClaimHostAction(roundEndAction, roundEndIndex);
                 }
             }
             else
@@ -417,21 +492,16 @@ public class OhHellGameState : IStateController
             if (!isGameOver)
             {
                 DealCards();
-                Service.WebRequests.SetGameState(gameData, (response) =>
-                {
-                    TableRoundBeginAction roundBeginAction = new TableRoundBeginAction();
-                    roundBeginAction.IsRoundBegun = true;
-                    Service.WebRequests.SendGameAction(gameData, 
-                        roundBeginAction, (res) => {});
-                });
+                int roundBeginIndex = processingIndex + 1;
+                ClaimHostAction(CreateRoundBeginAction(roundBeginIndex), roundBeginIndex);
             }
             else
             {
                 // Game over!
                 gameData.IsFinished = true;
-                Service.WebRequests.SetGameState(gameData, (response) =>
+                Service.Backend.FinishGame(gameData, (ok) =>
                 {
-                    Debug.Log("Game Over!");
+                    Debug.Log(ok ? "Game Over!" : "Game over, but the final state could not be saved.");
                 });
             }
         }
@@ -443,18 +513,9 @@ public class OhHellGameState : IStateController
         return false;
     }
 
-    private void UpdateServerGameData(object cookie)
-    {
-        if (!gameData.IsFinished)
-        {
-            Debug.Log("Host - Syncing current game state to server.");
-            Service.WebRequests.SetGameState(gameData, (response) => {});
-            Service.TimerManager.CreateTimer(HOST_GAME_STATE_SYNC_TIME, UpdateServerGameData, null);
-        }
-    }
-
     public void Unload()
     {
+        StopWatchingActions();
         GameObject.Destroy(gameUi);
     }
 }

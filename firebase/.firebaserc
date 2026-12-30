@@ -1,0 +1,7 @@
+{
+  "projects": {
+    "prod": "pineroom"
+  },
+  "targets": {},
+  "etags": {}
+}

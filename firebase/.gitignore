@@ -1,0 +1,6 @@
+# WebGL build output copied here before `firebase deploy`.
+public/
+node_modules/
+.firebase/
+*-debug.log
+service-account*.json

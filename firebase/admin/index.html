@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Oh Hell! admin</title>
+  <link rel="stylesheet" href="admin.css">
+</head>
+<body>
+  <header>
+    <h1>Oh Hell! admin</h1>
+    <div id="account" hidden>
+      <span id="account-email"></span>
+      <button id="sign-out" type="button">Sign out</button>
+    </div>
+  </header>
+
+  <main>
+    <p id="loading">Loading…</p>
+
+    <section id="sign-in" hidden>
+      <form id="sign-in-form">
+        <label>Email <input type="email" id="email" autocomplete="username" required></label>
+        <label>Password <input type="password" id="password" autocomplete="current-password" required></label>
+        <button type="submit">Sign in</button>
+        <p class="error" id="sign-in-error"></p>
+      </form>
+    </section>
+
+    <section id="not-admin" hidden>
+      <p>You're signed in, but this account isn't an admin yet.</p>
+      <p>In the Firebase console, open <b>Realtime Database &gt; Data</b>, add a child named <code>admins</code>,
+        and under it a child named <code id="uid"></code> with the value <code>true</code>. Then reload this page.</p>
+    </section>
+
+    <section id="games" hidden>
+      <div class="toolbar">
+        <h2>Games</h2>
+        <button type="button" id="select-finished">Select finished</button>
+        <button type="button" id="select-stale">Select unfinished, older than 2 days</button>
+        <button type="button" id="delete-selected" class="danger" disabled>Delete selected</button>
+      </div>
+      <table>
+        <thead>
+          <tr><th></th><th>Game</th><th>Status</th><th>Players</th><th>Created</th><th></th></tr>
+        </thead>
+        <tbody id="games-body"></tbody>
+      </table>
+      <p id="games-empty" hidden>No games.</p>
+      <p class="error" id="games-error"></p>
+    </section>
+
+    <section id="bids" hidden>
+      <div class="toolbar">
+        <h2>Bids: <span id="bids-game"></span></h2>
+        <button type="button" id="bids-close">Close</button>
+      </div>
+      <p class="hint">Click a bid to change it. The table includes every bid placed so far and any earlier corrections.
+        Players see a change as soon as it's saved.</p>
+      <div class="scroll"><table id="bids-table"></table></div>
+      <form id="adjust-form" hidden>
+        <p id="adjust-label"></p>
+        <label>New bid <input type="number" id="adjust-bid" min="0" required></label>
+        <button type="submit">Save bid</button>
+        <button type="button" id="adjust-cancel">Cancel</button>
+      </form>
+      <p id="bids-status"></p>
+    </section>
+  </main>
+
+  <script type="module" src="admin.js"></script>
+</body>
+</html>

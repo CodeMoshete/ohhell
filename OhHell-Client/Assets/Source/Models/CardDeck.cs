@@ -33,12 +33,12 @@ public class CardDeck
             AvailableCards.AddRange(DealtCards);
         }
 
-        int numCardsLeft = AvailableCards.Count;
-        int maxCardIndex = numCardsLeft - 1;
-        for (int i = 0; i < numCardsLeft; ++i)
+        // Fisher-Yates: every ordering is equally likely. (The old loop could never move a card
+        // into the last slot, which is the top of the deck.)
+        for (int i = AvailableCards.Count - 1; i > 0; --i)
         {
+            int randomCardIndex = Random.Range(0, i + 1);
             Card thisCard = AvailableCards[i];
-            int randomCardIndex = Random.Range(0, maxCardIndex);
             AvailableCards[i] = AvailableCards[randomCardIndex];
             AvailableCards[randomCardIndex] = thisCard;
         }

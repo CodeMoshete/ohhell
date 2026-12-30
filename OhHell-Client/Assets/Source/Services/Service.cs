@@ -29,16 +29,16 @@ public static class Service
         }
     }
 
-    private static WebRequestService webRequests;
-    public static WebRequestService WebRequests
+    private static GameBackendService backend;
+    public static GameBackendService Backend
     {
         get
         {
-            if (webRequests == null)
+            if (backend == null)
             {
-                webRequests = new WebRequestService();
+                backend = new GameBackendService();
             }
-            return webRequests;
+            return backend;
         }
     }
 

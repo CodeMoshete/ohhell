@@ -1,0 +1,10 @@
+{
+  "name": "Oh Hell!",
+  "short_name": "Oh Hell!",
+  "start_url": "../",
+  "scope": "../",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#000000",
+  "theme_color": "#000000"
+}

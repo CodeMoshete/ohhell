@@ -83,10 +83,12 @@ public class MainMenuScreen : MonoBehaviour
 
     private void ShowJoinExistingPopup(GameDataSimple gameData, bool joinLobby = false)
     {
-        Service.WebRequests.GetGameState(gameData.gameName, (response) =>
+        Service.Backend.GetGameState(gameData.gameName, (fullGameData) =>
         {
-            GameData fullGameData = JsonUtility.FromJson<GameData>(response);
-            JoinGameInProgressPopup.ShowPopup(fullGameData, OnInProgressGameJoined, joinLobby);
+            if (fullGameData != null)
+            {
+                JoinGameInProgressPopup.ShowPopup(fullGameData, OnInProgressGameJoined, joinLobby);
+            }
         });
     }
 

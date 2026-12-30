@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en-us">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+    <!-- viewport-fit=cover lets the page reach under the notch; the stage keeps clear of it with safe-area insets. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <!-- When added to the home screen, open without browser bars (the only way to go full screen on iPhone). -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Oh Hell!">
+    <meta name="theme-color" content="#000000">
+    <link rel="manifest" href="TemplateData/manifest.webmanifest">
+    <title>Oh Hell!</title>
+    <link rel="stylesheet" href="TemplateData/pineroom.css">
+  </head>
+  <body>
+    <!-- The stage is the usable screen area (inside the safe-area insets). The canvas is sized to the
+         largest 16:10 rectangle that fits in it and centered, so the game UI never runs off the screen. -->
+    <div id="stage">
+      <canvas id="unity-canvas" width={{{ WIDTH }}} height={{{ HEIGHT }}} tabindex="-1"></canvas>
+      <div id="loading">
+        <div id="loading-title">Oh Hell!</div>
+        <div id="progress"><div id="progress-full"></div></div>
+      </div>
+      <button id="fullscreen-button" type="button" aria-label="Full screen" title="Full screen" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path id="fullscreen-icon" d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
+      </button>
+      <div id="tip" hidden>
+        <p id="tip-text"></p>
+        <button id="tip-close" type="button">OK</button>
+      </div>
+    </div>
+
+    <script>
+      var ASPECT = 16 / 10;
+      var stage = document.getElementById('stage');
+      var canvas = document.getElementById('unity-canvas');
+      var fullscreenButton = document.getElementById('fullscreen-button');
+      var BUTTON_SPACE = 52; // Letterbox space needed to park the button outside the game.
+
+      // ------------------------------------------------------------ 16:10 fit
+
+      function fit(width, height) {
+        var canvasWidth = Math.floor(Math.min(width, height * ASPECT));
+        var canvasHeight = Math.floor(canvasWidth / ASPECT);
+        return { width: canvasWidth, height: canvasHeight };
+      }
+
+      function layout() {
+        var width = stage.clientWidth;
+        var height = stage.clientHeight;
+        if (width === 0 || height === 0) return;
+
+        var size = fit(width, height);
+        var sideBar = (width - size.width) / 2;
+        var topBar = (height - size.height) / 2;
+        // The button never covers the game. If the screen is so close to 16:10 that there are no bars
+        // for it, outside full screen the game gives up a sliver on the right; in full screen the button
+        // hides (leave with the system's back/swipe gesture or Esc).
+        var wantsButton = buttonAllowed && !fullscreenElement();
+        var noRoom = sideBar < BUTTON_SPACE && topBar < BUTTON_SPACE;
+        var reserveRight = wantsButton && noRoom;
+        if (reserveRight) {
+          size = fit(width - BUTTON_SPACE, height);
+        }
+        fullscreenButton.hidden = !buttonAllowed || (noRoom && !wantsButton);
+
+        var left = reserveRight ? 0 : Math.floor((width - size.width) / 2);
+        var top = Math.floor((height - size.height) / 2);
+        canvas.style.width = size.width + 'px';
+        canvas.style.height = size.height + 'px';
+        canvas.style.left = left + 'px';
+        canvas.style.top = top + 'px';
+
+        var b = fullscreenButton.style;
+        b.left = b.right = b.top = b.bottom = '';
+        var rightBar = width - left - size.width;
+        if (rightBar >= BUTTON_SPACE) {
+          b.right = Math.floor((rightBar - 40) / 2) + 'px';
+          b.top = (top + 6) + 'px';
+        } else {
+          b.right = (left + 6) + 'px';
+          b.bottom = Math.floor((height - top - size.height - 40) / 2) + 'px';
+        }
+      }
+
+      window.addEventListener('resize', layout);
+      window.addEventListener('orientationchange', function () { setTimeout(layout, 250); });
+      if (window.visualViewport) window.visualViewport.addEventListener('resize', layout);
+      document.addEventListener('fullscreenchange', onFullscreenChange);
+      document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+
+      // ------------------------------------------------------------ Full screen
+
+      var isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); // iPadOS reports itself as a Mac.
+      var isStandalone = window.matchMedia('(display-mode: fullscreen)').matches ||
+        window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+      var root = document.documentElement;
+      var canFullscreen = !!(root.requestFullscreen || root.webkitRequestFullscreen);
+
+      function fullscreenElement() {
+        return document.fullscreenElement || document.webkitFullscreenElement || null;
+      }
+
+      function onFullscreenChange() {
+        fullscreenButton.title = fullscreenElement() ? 'Exit full screen' : 'Full screen';
+        fullscreenButton.classList.toggle('active', !!fullscreenElement());
+        setTimeout(layout, 50);
+      }
+
+      function showTip(text) {
+        document.getElementById('tip-text').textContent = text;
+        document.getElementById('tip').hidden = false;
+      }
+      document.getElementById('tip-close').addEventListener('click', function () {
+        document.getElementById('tip').hidden = true;
+      });
+
+      fullscreenButton.addEventListener('click', function () {
+        if (fullscreenElement()) {
+          (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+          return;
+        }
+        if (canFullscreen) {
+          // Full screen the whole page (not just Unity's canvas) so the 16:10 fit still applies.
+          var request = root.requestFullscreen || root.webkitRequestFullscreen;
+          try {
+            var result = request.call(root, { navigationUI: 'hide' });
+            if (result && result.catch) {
+              result.then(lockLandscape).catch(function () { showHomeScreenTip(); });
+            }
+          } catch (err) {
+            showHomeScreenTip();
+            return;
+          }
+          // Some browsers ignore the request without an error; offer the home-screen route instead.
+          setTimeout(function () {
+            if (!fullscreenElement()) showHomeScreenTip();
+          }, 1500);
+          return;
+        }
+        showHomeScreenTip();
+      });
+
+      function lockLandscape() {
+        // Android only; ignored (and rejected) elsewhere.
+        if (screen.orientation && screen.orientation.lock) {
+          screen.orientation.lock('landscape').catch(function () {});
+        }
+      }
+
+      function showHomeScreenTip() {
+        showTip(isIOS
+          ? 'To play full screen on iPhone, tap the Share button, then "Add to Home Screen", and open Oh Hell! from the new icon.'
+          : 'This browser won\'t go full screen. Try adding the page to your home screen from the browser menu.');
+      }
+
+      // Already running from the home screen means already full screen: no button needed.
+      var buttonAllowed = !isStandalone;
+      layout();
+
+      // ------------------------------------------------------------ Unity
+
+      var buildUrl = 'Build';
+      var config = {
+        arguments: [],
+        dataUrl: buildUrl + '/{{{ DATA_FILENAME }}}',
+        frameworkUrl: buildUrl + '/{{{ FRAMEWORK_FILENAME }}}',
+#if USE_THREADS
+        workerUrl: buildUrl + '/{{{ WORKER_FILENAME }}}',
+#endif
+#if USE_WASM
+        codeUrl: buildUrl + '/{{{ CODE_FILENAME }}}',
+#endif
+#if SYMBOLS_FILENAME
+        symbolsUrl: buildUrl + '/{{{ SYMBOLS_FILENAME }}}',
+#endif
+        streamingAssetsUrl: 'StreamingAssets',
+        companyName: {{{ JSON.stringify(COMPANY_NAME) }}},
+        productName: {{{ JSON.stringify(PRODUCT_NAME) }}},
+        productVersion: {{{ JSON.stringify(PRODUCT_VERSION) }}},
+        showBanner: function (message, type) {
+          if (type === 'error') showTip(message);
+          else console.warn(message);
+        }
+      };
+
+      var script = document.createElement('script');
+      script.src = buildUrl + '/{{{ LOADER_FILENAME }}}';
+      script.onload = function () {
+        createUnityInstance(canvas, config, function (progress) {
+          document.getElementById('progress-full').style.width = (100 * progress) + '%';
+        }).then(function () {
+          document.getElementById('loading').hidden = true;
+          layout();
+        }).catch(function (message) {
+          showTip('The game could not start: ' + message);
+        });
+      };
+      document.body.appendChild(script);
+    </script>
+  </body>
+</html>

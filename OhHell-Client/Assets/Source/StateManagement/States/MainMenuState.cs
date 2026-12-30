@@ -19,12 +19,11 @@ public struct MainMenuLoadParams
 
 public class MainMenuState : IStateController
 {
-    private const float REFRESH_TIME = 5f;
-
     private GameObject mainMenuUi;
     private MainMenuScreen mainMenuScreen;
     private Action<GameData, string> onJoinGame;
     private Action<GameData, string> launchGame;
+    private DatabaseStream gamesListStream;
     private bool didJoinGame;
 
     public void Load(Action onLoadedCallback, object passedParams)
@@ -37,37 +36,37 @@ public class MainMenuState : IStateController
         mainMenuUi = GameObject.Instantiate(Resources.Load<GameObject>("MainMenu"), gameUiLayer);
         mainMenuScreen = mainMenuUi.GetComponent<MainMenuScreen>();
 
-        Service.WebRequests.GetGamesList((response) =>
+        // The games list updates live; the first update finishes loading the screen.
+        bool isInitialized = false;
+        gamesListStream = Service.Backend.WatchGamesList((lobbyData) =>
         {
-            LobbyData lobbyData = JsonUtility.FromJson<LobbyData>(response);
-            mainMenuScreen.Initialize(lobbyData, JoinGame, JoinGameInProgress, CreateGame);
-            onLoadedCallback();
+            if (!isInitialized)
+            {
+                isInitialized = true;
+                mainMenuScreen.Initialize(lobbyData, JoinGame, JoinGameInProgress, CreateGame);
+                onLoadedCallback();
+            }
+            else if (!didJoinGame)
+            {
+                mainMenuScreen.RefreshLobbyContent(lobbyData);
+            }
         });
     }
 
     public void Start()
     {
         Debug.Log("Main menu loaded!");
-        RefreshLobby(null);
     }
 
     public void CreateGame(string gameName, string playerName)
     {
-        GameData gameData = new GameData();
-        gameData.GameName = gameName;
-        gameData.Players = new List<PlayerData>();
-
-        PlayerData localPlayer = new PlayerData();
-        localPlayer.IsHost = true;
-        localPlayer.PlayerName = playerName;
-        gameData.Players.Add(localPlayer);
-
-        Service.WebRequests.CreateGame(gameData, (response) =>
+        gameName = FirebaseKeys.CleanGameName(gameName);
+        playerName = FirebaseKeys.CleanPlayerName(playerName);
+        Service.Backend.CreateGame(gameName, playerName, (game) =>
         {
-            if (response != "false")
+            if (game != null && !didJoinGame)
             {
                 didJoinGame = true;
-                GameData game = JsonUtility.FromJson<GameData>(response);
                 onJoinGame(game, playerName);
             }
         });
@@ -75,28 +74,14 @@ public class MainMenuState : IStateController
 
     public void JoinGame(string gameName, string localPlayerName)
     {
-        Service.WebRequests.JoinGame(gameName, localPlayerName, (response) =>
+        localPlayerName = FirebaseKeys.CleanPlayerName(localPlayerName);
+        Service.Backend.JoinGame(gameName, localPlayerName, (game) =>
         {
-            if (response == "false")
-            {
-                return;
-            }
-
-            GameData game = JsonUtility.FromJson<GameData>(response);
-
-            if (!game.GetHasPlayer(localPlayerName))
-            {
-                PlayerData localPlayer = new PlayerData();
-                localPlayer.IsHost = false;
-                localPlayer.PlayerName = localPlayerName;
-                game.Players.Add(localPlayer);
-            }
-
-            Service.WebRequests.SetGameState(game, (res) =>
+            if (game != null && !didJoinGame)
             {
                 didJoinGame = true;
                 onJoinGame(game, localPlayerName);
-            });
+            }
         });
     }
 
@@ -106,22 +91,12 @@ public class MainMenuState : IStateController
         launchGame(game, playerName);
     }
 
-    private void RefreshLobby(object cookie)
-    {
-        if (!didJoinGame)
-        {
-            Service.WebRequests.GetGamesList((response) =>
-            {
-                Debug.Log("Lobby data refreshed");
-                LobbyData lobbyData = JsonUtility.FromJson<LobbyData>(response);
-                mainMenuScreen.RefreshLobbyContent(lobbyData);
-                Service.TimerManager.CreateTimer(REFRESH_TIME, RefreshLobby, null);
-            });
-        }
-    }
-
     public void Unload()
     {
+        if (gamesListStream != null)
+        {
+            gamesListStream.Dispose();
+        }
         GameObject.Destroy(mainMenuUi);
     }
 }

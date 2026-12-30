@@ -23,12 +23,13 @@ public struct OhHellLobbyLoadParams
 
 public class OhHellLobbyState : IStateController
 {
-    private const float LOBBY_UPDATE_TIME = 5f;
     private GameObject lobbyUi;
     private GameLobbyScreen lobbyScreen;
     private GameData gameData;
     private Action<GameData, string> onLaunchGame;
     private string localPlayerName;
+    private DatabaseStream lobbyStream;
+    private bool isLaunching;
 
     public void Load(Action onLoadedCallback, object passedParams)
     {
@@ -49,53 +50,84 @@ public class OhHellLobbyState : IStateController
     public void Start()
     {
         lobbyUi.SetActive(true);
-        Service.TimerManager.CreateTimer(LOBBY_UPDATE_TIME, GetLobbyStatus, null);
+        lobbyStream = Service.Backend.WatchLobby(gameData.GameName, OnLobbyChanged);
         Debug.Log("Lobby started!");
     }
 
-    private void GetLobbyStatus(object cookie)
+    private void OnLobbyChanged(GameData lobbyGame, bool isLaunched)
     {
-        if (gameData.IsLaunched)
+        if (isLaunching)
         {
             return;
         }
 
-        Debug.Log("Checking lobby status");
-        Service.WebRequests.GetGameState(gameData, (response) =>
+        if (!isLaunched)
         {
-            gameData = JsonUtility.FromJson<GameData>(response);
+            gameData = lobbyGame;
             lobbyScreen.RefreshPlayerList(gameData);
-            if (gameData.IsLaunched)
+            return;
+        }
+
+        // The host launched the game: load its first deal and go.
+        isLaunching = true;
+        StopWatchingLobby();
+        Service.Backend.GetGameState(gameData.GameName, (launchedGame) =>
+        {
+            if (launchedGame != null)
             {
                 Debug.Log("Game started!");
-                onLaunchGame(gameData, localPlayerName);
+                onLaunchGame(launchedGame, localPlayerName);
             }
             else
             {
-                Service.TimerManager.CreateTimer(LOBBY_UPDATE_TIME, GetLobbyStatus, null);
+                Debug.LogError("Could not load the launched game.");
             }
         });
     }
 
     private void LaunchGame()
     {
-        Service.WebRequests.GetGameState(gameData, (response) =>
+        if (isLaunching)
         {
-            if (gameData.Players.Count == 1)
+            return;
+        }
+
+        isLaunching = true;
+        StopWatchingLobby();
+        Service.Backend.GetGameState(gameData.GameName, (latestGame) =>
+        {
+            if (latestGame == null)
+            {
+                Debug.LogError("Could not load the game to launch it.");
+                isLaunching = false;
+                lobbyStream = Service.Backend.WatchLobby(gameData.GameName, OnLobbyChanged);
+                return;
+            }
+
+            // Playing alone adds a placeholder opponent, as before.
+            if (!latestGame.IsLaunched && latestGame.Players.Count == 1)
             {
                 PlayerData dummyPlayer = new PlayerData();
                 dummyPlayer.PlayerName = "dummy";
-                dummyPlayer.CurrentHand = new List<Card>();
-                dummyPlayer.Bids = new List<int>();
-                dummyPlayer.Tricks = new List<int>();
-                gameData.Players.Add(dummyPlayer);
+                dummyPlayer.CurrentRoundCard = Card.DefaultCard;
+                latestGame.Players.Add(dummyPlayer);
             }
-            onLaunchGame(gameData, localPlayerName);
+            onLaunchGame(latestGame, localPlayerName);
         });
+    }
+
+    private void StopWatchingLobby()
+    {
+        if (lobbyStream != null)
+        {
+            lobbyStream.Dispose();
+            lobbyStream = null;
+        }
     }
 
     public void Unload()
     {
+        StopWatchingLobby();
         GameObject.Destroy(lobbyUi);
     }
 }
