@@ -14,7 +14,7 @@ public class CreateGamePopup : MonoBehaviour
     public VirtualKeyboard Keyboard;
     public Transform KeyboardPositioner;
 
-    private Action<string, string> onCreate;
+    private Action<string, string, bool> onCreate;
 
     private void Start()
     {
@@ -24,7 +24,7 @@ public class CreateGamePopup : MonoBehaviour
         GameNameKeyboardButton.onClick.AddListener(OnShowKeyboardPressedGame);
     }
 
-    public void Initialize(Action<string, string> onCreate)
+    public void Initialize(Action<string, string, bool> onCreate)
     {
         this.onCreate = onCreate;
     }
@@ -56,7 +56,8 @@ public class CreateGamePopup : MonoBehaviour
         if (!string.IsNullOrEmpty(GameNameField.text) && 
             !string.IsNullOrEmpty(PlayerNameField.text))
         {
-            onCreate(GameNameField.text, PlayerNameField.text);
+            // Ryan's trump rule starts off; the host turns it on in the lobby.
+            onCreate(GameNameField.text, PlayerNameField.text, false);
         }
     }
 

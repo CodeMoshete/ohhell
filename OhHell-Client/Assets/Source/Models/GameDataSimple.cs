@@ -7,4 +7,5 @@ public class GameDataSimple
     public int playerCount;
     public bool isLaunched;
     public bool isFinished;
+    public bool ryansTrumpRule;
 }

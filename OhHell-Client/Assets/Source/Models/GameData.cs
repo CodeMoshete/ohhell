@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using NUnit.Framework;
 using UnityEngine;
 
 [Serializable]
@@ -11,6 +12,11 @@ public class GameData
     public int CurrentActionIndex;
     public bool IsLaunched;
     public bool IsFinished;
+    // House rule: the leader may not lead trump unless they hold nothing else, or trump has been
+    // "broken" this round (someone played trump on a trick where another suit was led).
+    public bool RyansTrumpRule;
+    // True once, this round, someone has played trump on a trick led with another suit. Reset each deal.
+    public bool HasTrumpBeenPlayedThisRound;
     
     // Game logic.
     public int CurrentPlayerTurnIndex;
@@ -196,18 +202,45 @@ public class GameData
                 }
             }
 
-            if (isTrumpSuit && playerHasNonTrump && isFirstTurn)
+            // Leading trump is always fine when the leader holds nothing else.
+            if (isTrumpSuit && playerHasNonTrump)
             {
-                isValid = false;
-                if (!suppressMessages)
+                if (isFirstTurn)
                 {
-                    string msg = "You cannot lead trump on the first turn of a round.";
-                    Service.EventManager.SendEvent(EventId.ShowCardNotification, msg);
+                    isValid = false;
+                    if (!suppressMessages)
+                    {
+                        string msg = "You cannot lead trump on the first turn of a round.";
+                        Service.EventManager.SendEvent(EventId.ShowCardNotification, msg);
+                    }
+                }
+                else if (RyansTrumpRule && !HasTrumpBeenPlayedThisRound)
+                {
+                    isValid = false;
+                    if (!suppressMessages)
+                    {
+                        string msg = "You cannot lead trump until someone has played trump on another suit.";
+                        Service.EventManager.SendEvent(EventId.ShowCardNotification, msg);
+                    }
                 }
             }
         }
 
         return isValid;
+    }
+
+    /// <summary>
+    /// Call for every card played, on every client, before it is put on the table: notes when trump is
+    /// played on a trick led with another suit, which allows leading trump under Ryan's trump rule.
+    /// </summary>
+    public void RecordCardPlayed(Card card)
+    {
+        Card ledCard = Players[CurrentLeaderIndex].CurrentRoundCard;
+        bool isLeading = ledCard == null || ledCard.Suit == CardSuit.None;
+        if (!isLeading && ledCard.Suit != CurrentTrumpCard.Suit && card.Suit == CurrentTrumpCard.Suit)
+        {
+            HasTrumpBeenPlayedThisRound = true;
+        }
     }
 
     public bool IsPlayersTurnStillComing(PlayerData player)

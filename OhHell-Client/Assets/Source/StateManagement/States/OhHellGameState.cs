@@ -148,6 +148,9 @@ public class OhHellGameState : IStateController
         }
 
         gameData.CurrentTrumpCard = newDeck.DealCard();
+        // New deal: trump hasn't been played on another suit yet. Travels to every client in the
+        // round's embedded game state.
+        gameData.HasTrumpBeenPlayedThisRound = false;
         gameData.CurrentPlayerTurnIndex = 
             (dealerIndex == playerCount - 1) ? 0 : dealerIndex + 1;
         gameData.CurrentLeaderIndex = gameData.CurrentPlayerTurnIndex;
@@ -392,6 +395,7 @@ public class OhHellGameState : IStateController
         PlayerTurnAction turn = (PlayerTurnAction)cookie;
         PlayerData turnPlayer = gameData.Players[turn.PlayerIndex];
         PlayerData lastTurnLeader = gameData.TurnLeader;
+        gameData.RecordCardPlayed(turn.CardPlayed);
         turnPlayer.PlayCardFromHand(turn.CardPlayed);
 
         if (autoPlayCard != null && turnPlayer != localPlayer)

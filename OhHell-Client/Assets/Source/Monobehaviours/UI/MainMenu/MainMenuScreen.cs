@@ -16,14 +16,14 @@ public class MainMenuScreen : MonoBehaviour
     private LobbyData currentLobbyData;
     private Action<string, string> onJoinGame;
     private Action<GameData, string> onJoinGameInProgress;
-    private Action<string, string> onCreateGame;
+    private Action<string, string, bool> onCreateGame;
     private List<GameListItem> activeGamesList;
 
     public void Initialize(
         LobbyData lobbyData, 
         Action<string, string> onJoinGamePressed,
         Action<GameData, string> onJoinGameInProgressPressed,
-        Action<string, string> onCreateGamePressed)
+        Action<string, string, bool> onCreateGamePressed)
     {
         onJoinGame = onJoinGamePressed;
         onJoinGameInProgress = onJoinGameInProgressPressed;
@@ -63,9 +63,9 @@ public class MainMenuScreen : MonoBehaviour
         CreateGamePopup.ShowPopup();
     }
 
-    private void OnNewGameCreated(string gameName, string playerName)
+    private void OnNewGameCreated(string gameName, string playerName, bool ryansTrumpRule)
     {
-        onCreateGame(gameName, playerName);
+        onCreateGame(gameName, playerName, ryansTrumpRule);
     }
 
     private void OnJoinGame(GameDataSimple gameData)

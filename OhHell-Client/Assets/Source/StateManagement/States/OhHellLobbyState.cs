@@ -41,7 +41,7 @@ public class OhHellLobbyState : IStateController
         Transform gameUiLayer = GameObject.Find("GameUILayer").transform;
         lobbyUi = GameObject.Instantiate(Resources.Load<GameObject>("GameLobbyScreen"), gameUiLayer);
         lobbyScreen = lobbyUi.GetComponent<GameLobbyScreen>();
-        lobbyScreen.Initialize(gameData, gameData.GetPlayerByName(localPlayerName), LaunchGame);
+        lobbyScreen.Initialize(gameData, gameData.GetPlayerByName(localPlayerName), LaunchGame, SetRyansTrumpRule);
         lobbyUi.SetActive(false);
 
         onLoadedCallback();
@@ -85,6 +85,17 @@ public class OhHellLobbyState : IStateController
         });
     }
 
+    private void SetRyansTrumpRule(bool isOn)
+    {
+        Service.Backend.SetRyansTrumpRule(gameData.GameName, isOn, (ok) =>
+        {
+            if (!ok)
+            {
+                Debug.LogWarning("Could not save the trump rule setting.");
+            }
+        });
+    }
+
     private void LaunchGame()
     {
         if (isLaunching)
@@ -102,6 +113,12 @@ public class OhHellLobbyState : IStateController
                 isLaunching = false;
                 lobbyStream = Service.Backend.WatchLobby(gameData.GameName, OnLobbyChanged);
                 return;
+            }
+
+            // The host's toggle is the final word, even if its save hasn't landed yet.
+            if (!latestGame.IsLaunched)
+            {
+                latestGame.RyansTrumpRule = lobbyScreen.RyansTrumpRule;
             }
 
             // Playing alone adds a placeholder opponent, as before.

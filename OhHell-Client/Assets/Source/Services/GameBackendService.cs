@@ -61,7 +61,7 @@ public class GameBackendService
     }
 
     /// <summary>Creates a game with the host as its first player. Returns null if the name is taken.</summary>
-    public void CreateGame(string gameName, string hostName, Action<GameData> onDone)
+    public void CreateGame(string gameName, string hostName, bool ryansTrumpRule, Action<GameData> onDone)
     {
         JObject entry = new JObject
         {
@@ -69,6 +69,7 @@ public class GameBackendService
             ["createdAt"] = RealtimeDatabase.ServerTimestamp,
             ["isLaunched"] = false,
             ["isFinished"] = false,
+            ["ryansTrumpRule"] = ryansTrumpRule,
             ["players"] = new JObject
             {
                 [FirebaseKeys.ToKey(hostName)] = NewPlayerEntry(hostName, true)
@@ -146,6 +147,15 @@ public class GameBackendService
                 }
             });
         });
+    }
+
+    /// <summary>
+    /// Saves the host's choice of Ryan's trump rule (no leading trump until trump has been played on
+    /// another suit). The rules only allow this before the game launches.
+    /// </summary>
+    public void SetRyansTrumpRule(string gameName, bool isOn, Action<bool> onDone)
+    {
+        db.Put(LobbyPath(gameName) + "/ryansTrumpRule", isOn, (result) => onDone(result.Ok));
     }
 
     /// <summary>Live view of one game's lobby: the current player list and whether it has launched.</summary>
@@ -372,7 +382,8 @@ public class GameBackendService
                     gameName = (string)entry["gameName"] ?? property.Name,
                     playerCount = players != null ? players.Count : 0,
                     isLaunched = (bool?)entry["isLaunched"] == true,
-                    isFinished = (bool?)entry["isFinished"] == true
+                    isFinished = (bool?)entry["isFinished"] == true,
+                    ryansTrumpRule = (bool?)entry["ryansTrumpRule"] == true
                 };
                 games.Add(new KeyValuePair<long, GameDataSimple>(Timestamp(entry["createdAt"]), game));
             }
@@ -416,6 +427,7 @@ public class GameBackendService
         game.IsLaunched = (bool?)entry["isLaunched"] == true;
         game.IsFinished = (bool?)entry["isFinished"] == true;
         game.Players = new List<PlayerData>();
+        game.RyansTrumpRule = (bool?)entry["ryansTrumpRule"] == true;
         for (int i = 0, count = players.Count; i < count; ++i)
         {
             PlayerData player = new PlayerData();

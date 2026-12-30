@@ -41,6 +41,11 @@
           ".write": "auth != null",
           ".validate": "newData.isBoolean() && (data.val() !== true || newData.val() === true)"
         },
+        "ryansTrumpRule": {
+          // House rule chosen in the lobby; can be switched either way until the game launches.
+          ".write": "auth != null && root.child('lobby/' + $gameId + '/isLaunched').val() !== true",
+          ".validate": "newData.isBoolean()"
+        },
         "players": {
           "$playerKey": {
             // Join: only before launch, and never overwrite an existing player.

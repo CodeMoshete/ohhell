@@ -58,11 +58,11 @@ public class MainMenuState : IStateController
         Debug.Log("Main menu loaded!");
     }
 
-    public void CreateGame(string gameName, string playerName)
+    public void CreateGame(string gameName, string playerName, bool ryansTrumpRule)
     {
         gameName = FirebaseKeys.CleanGameName(gameName);
         playerName = FirebaseKeys.CleanPlayerName(playerName);
-        Service.Backend.CreateGame(gameName, playerName, (game) =>
+        Service.Backend.CreateGame(gameName, playerName, ryansTrumpRule, (game) =>
         {
             if (game != null && !didJoinGame)
             {
